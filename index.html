@@ -86,7 +86,7 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#ffd76a,#e0a80
 <button id="paste" type="button">٢) الصق المفتاح</button>
 <input id="token" type="password" dir="ltr" placeholder="أو الصقه هنا بإيدك">
 </div>
-<div class="item"><label>مفتاح Netlify (لرفع المواقع بس)</label>
+<div class="item"><label>مفتاح Netlify (اختياري، للمواقع القديمة بس)</label>
 <a class="btn" target="_blank" href="https://app.netlify.com/user/applications#personal-access-tokens">هات مفتاح Netlify</a>
 <input id="ntoken" type="password" dir="ltr" placeholder="الصق المفتاح هنا"></div>
 <p id="ok" hidden>✅ حسابك متوصل — <a href="#" id="change">تغيير</a></p>
@@ -105,8 +105,8 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#ffd76a,#e0a80
 <button id="go">اعمل APK</button><button id="site" type="button">🌐 اعملها موقع برابط</button>
 </section>
 <section id="projects" hidden><h3>📁 مشروعاتي</h3><details class="item" open><summary>📱 تطبيقات APK (GitHub)</summary><div id="list"></div></details>
-<details class="item"><summary>🌐 مواقعي على Netlify</summary><div id="pj-ntl"></div></details>
-<details class="item"><summary>🧩 مواقعي القديمة على GitHub</summary><div id="pj-gh"></div></details>
+<details class="item"><summary>🌐 مواقعي القديمة على Netlify</summary><div id="pj-ntl"></div></details>
+<details class="item"><summary>🧩 مواقعي على GitHub</summary><div id="pj-gh"></div></details>
 <details class="item"><summary>📄 ملفات PDF وتحويلات محفوظة</summary><div id="pj-files"></div></details></section>
 <section id="pdf" hidden><h3>📄 PDF</h3>
 <div class="item"><label>صور إلى PDF (اختار بالترتيب)</label><input id="pimgs" type="file" accept="image/*" multiple><button type="button" id="mk">اعمل PDF من الصور</button></div>
@@ -257,53 +257,54 @@ const publish=async(files,name,dom,tell,msg)=>{
 const manual=(files,name,msg)=>{
   if(!window.JSZip)return;
   setTimeout(()=>{
-    const b=document.createElement('button');b.type='button';b.textContent='📦 نزّل ZIP وارفعه بإيدك';
+    const b=document.createElement('button');b.type='button';b.textContent='📦 نزّل الملفات ZIP';
     b.onclick=async()=>{
       const z=new JSZip();for(const [p,x] of files)z.file(p,x);
       const a=document.createElement('a');a.href=URL.createObjectURL(await z.generateAsync({type:'blob'}));a.download=name+'.zip';a.click();
-      const l=document.createElement('a');l.className='btn';l.href='https://app.netlify.com/drop';l.target='_blank';l.textContent='افتح Netlify Drop واختار الملف';msg.append(l);
+      
     };
     msg.append(b);
   });
 };
 const publishNow=async(files,name,dom,tell,msg)=>{
-  const tok=q('ntoken').value.trim();
-  if(!tok)throw new Error('ضيف مفتاح Netlify من قسم الحساب الأول');
-  if(!window.JSZip)throw new Error('محتاج نت عشان أدوات الرفع تتحمل');
-  try{localStorage.setItem('ntl',tok)}catch(e){}
+  if(!q('token').value.trim())throw new Error('ضيف مفتاح GitHub من قسم الحساب الأول');
   window.siteBusy=true;
   await store('readwrite',o=>o.put({files,name,dom},'site')).catch(()=>{});
   setOp({type:'site',repo:name,name,stage:'upload'});
-  let map={};try{map=JSON.parse(localStorage.getItem('ntlsites'))||{}}catch(e){}
-  let site;
-  if(map[name])try{site=await ntl('/sites/'+map[name])}catch(e){if(e.status!=404)throw e}
-  if(!site){
-    try{site=await ntl('/sites',{name})}
-    catch(e){if(e.status!=422)throw e;site=await ntl('/sites',{name:name+'-'+Math.random().toString(36).slice(2,6)})}
-    map[name]=site.id;try{localStorage.setItem('ntlsites',JSON.stringify(map))}catch(e){}
+  tell('بيجهز الموقع على GitHub...');
+  const user=(await api('/user')).login;
+  let map={};try{map=JSON.parse(localStorage.getItem('ghsites'))||{}}catch(e){}
+  let repo=map[user+'/'+name]||name,info;
+  try{info=await api('/repos/'+user+'/'+repo)}catch(e){if(e.status!=404)throw e}
+  // ما نلمسش أي مستودع مش موقع من الأداة
+  if(info&&info.description!='mf-site'){repo=name+'-'+Math.random().toString(36).slice(2,6);info=null}
+  if(!info){info=await api('/user/repos','POST',{name:repo,description:'mf-site',auto_init:true});await sleep(3000)}
+  map[user+'/'+name]=repo;try{localStorage.setItem('ghsites',JSON.stringify(map))}catch(e){}
+  const full=user+'/'+repo,branch=info.default_branch,tree=[];
+  const all=[...files,['.nojekyll',new Blob([])]];
+  if(dom)all.push(['CNAME',new Blob([dom])]);
+  let n=0;
+  for(const [path,blob] of all){
+    tell('بيرفع على GitHub '+(++n)+' من '+all.length);
+    const b=await api(`/repos/${full}/git/blobs`,'POST',{content:(await to64(blob))||'',encoding:'base64'});
+    tree.push({path,mode:'100644',type:'blob',sha:b.sha});
   }
-  if(dom)await ntl('/sites/'+site.id,{custom_domain:dom},'PATCH');
-  const url=dom?'https://'+dom+'/':site.ssl_url;
-  tell('بيجهز الملفات...');
-  const digest={},bySha={};
-  for(const [path,blob] of files){const h=sha1(new Uint8Array(await blob.arrayBuffer()));digest['/'+path]=h;bySha[h]=[path,blob]}
-  const dep=await retry(()=>ntl('/sites/'+site.id+'/deploys',{files:digest}));
-  let n=0;const need=dep.required||[];
-  for(const h of need){
-    const [path,blob]=bySha[h];tell('بيرفع على Netlify '+(++n)+' من '+need.length);
-    await retry(async()=>{
-      const r=await fetch('https://api.netlify.com/api/v1/deploys/'+dep.id+'/files/'+path.split('/').map(encodeURIComponent).join('/'),
-        {method:'PUT',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream'},body:blob});
-      if(!r.ok)throw ntlError(r.status);
-    });
-  }
-  setOp({type:'site',repo:name,name,stage:'remote',dep:dep.id,url});
-  const show=t=>{tell(t+' ');const l=document.createElement('a');l.href=url;l.textContent=url;l.target='_blank';msg.append(l)};
-  let state=dep.state;
-  for(let i=0;i<36&&state!='ready'&&state!='error';i++){
-    show('اترفع، وNetlify بيجهز الموقع. استنى:');await sleep(5000);state=(await ntl('/deploys/'+dep.id)).state;
-  }
-  show(state=='ready'?(dom?'✅ اتنشر. هيفتح بعد ما تظبط DNS:':'✅ الموقع جاهز، افتحه:'):state=='error'?'Netlify معرفش يجهز الموقع:':'لسه ما جهزش. جرّب الرابط كمان شوية:');
+  const head=(await api(`/repos/${full}/git/ref/heads/${branch}`)).object.sha;
+  const t=await api(`/repos/${full}/git/trees`,'POST',{tree});
+  const c=await api(`/repos/${full}/git/commits`,'POST',{message:'publish',tree:t.sha,parents:[head]});
+  await api(`/repos/${full}/git/refs/heads/${branch}`,'PATCH',{sha:c.sha});
+  try{await api(`/repos/${full}/pages`,'POST',{source:{branch,path:'/'}})}catch(e){if(e.status!=409)throw e}
+  const url=dom?'https://'+dom+'/':`https://${user.toLowerCase()}.github.io/${repo}/`;
+  setOp({type:'site',repo:name,name,stage:'remote',gh:full,sha:c.sha,url});
+  const show=x=>{tell(x+' ');const l=document.createElement('a');l.href=url;l.textContent=url;l.target='_blank';msg.append(l)};
+  let state='wait';
+  for(let i=0;i<36&&state=='wait';i++){tell('اترفع، وGitHub بيجهز الموقع. ماتقفلش، الرابط هيظهر لما يجهز (دقيقة أو اتنين)...');await sleep(5000);state=await ghState(full,c.sha)}
+  show(state=='ready'?(dom?'✅ اتنشر. هيفتح بعد ما تظبط DNS:':'✅ الموقع جاهز، افتحه:'):state=='error'?'GitHub معرفش يجهز الموقع:':'لسه ما جهزش. جرّب الرابط كمان شوية:');
+};
+window.ghState=async(full,sha)=>{
+  try{const b=await api(`/repos/${full}/pages/builds/latest`);if(b.commit==sha)return b.status=='built'?'ready':b.status=='errored'?'error':'wait'}
+  catch(e){if(e.status!=404)throw e}
+  return 'wait';
 };
 window.publishSite=publish;
 run('pub',async()=>{
@@ -447,7 +448,7 @@ can.onpointerup=e=>{
 <section id="help" hidden><h3>📖 التعليمات</h3><div class="item">
 <p>١) من «الحساب» ضيف مفتاح GitHub. ماتبعتهوش لحد.</p>
 <p>٢) APK: اختار ملف HTML أو ZIP من «اللعبة»، وبعدين «البناء».</p>
-<p>المواقع بتترفع على Netlify: اعمل حساب مجاني، وحط المفتاح في «الحساب».</p><p>كل شغلانة وأداتها: APK على GitHub، والمواقع على Netlify، والـ PDF والسكانر جوه موبايلك.</p><p>٣) موقع: «المحولات» ثم «مواقع إلكترونية». الاسم بالإنجليزي، والموقع عام.</p>
+<p>المواقع بتترفع على GitHub Pages بنفس مفتاح GitHub اللي في «الحساب».</p><p>كل شغلانة وأداتها: APK والمواقع على GitHub، والـ PDF والسكانر جوه موبايلك.</p><p>٣) موقع: «المحولات» ثم «مواقع إلكترونية». الاسم بالإنجليزي، والموقع عام.</p>
 <p>٤) وقت الرفع سيب التطبيق مفتوح أو في الخلفية. بعد الرفع GitHub بيكمل حتى لو قفلت.</p>
 <p>٥) لما ترجع هتلاقي إشعار فوق فيه «إتمام» أو «استكمال» أو «إلغاء».</p>
 <p>المقبول: HTML و ZIP للعبة والموقع (ملف الموقع لحد 25 ميجا)، صور للأيقونة والـ PDF، و PDF للمحرر.</p></div></section>
@@ -1057,6 +1058,10 @@ async function checkOp(){
         state=run.conclusion=='success'?'done':'failed';
         link_=state=='done'?`https://github.com/${o.repo}/releases/download/v${run.run_number}/app.apk`:run.html_url;
       }
+    }else if(o.gh){
+      const g=await ghState(o.gh,o.sha);
+      if(g=='ready')state='done';
+      if(g=='error'){state='failed';link_='https://github.com/'+o.gh+'/actions'}
     }else if(o.dep){
       const d=await ntl('/deploys/'+o.dep);
       if(d.state=='ready')state='done';
@@ -1152,8 +1157,14 @@ async function load(){
     };
     d.append(b);
   }));
-  fill('pj-gh',$('token').value?'':'ضيف مفتاح GitHub من «الحساب».',async()=>(await api('/user/repos?per_page=100&sort=updated')).filter(r=>r.description=='mf-site')).then(l=>(l||[]).forEach(r=>
-    card('pj-gh',r.name,`https://${r.owner.login.toLowerCase()}.github.io/${r.name}/`)));
+  fill('pj-gh',$('token').value?'':'ضيف مفتاح GitHub من «الحساب».',async()=>(await api('/user/repos?per_page=100&sort=updated')).filter(r=>r.description=='mf-site')).then(l=>(l||[]).forEach(r=>{
+    const d=card('pj-gh',r.name,`https://${r.owner.login.toLowerCase()}.github.io/${r.name}/`),b=document.createElement('button');b.type='button';b.textContent='🗑️ امسح الموقع';
+    b.onclick=async()=>{
+      if(!b.dataset.sure){b.dataset.sure=1;b.textContent='دوس تاني للمسح النهائي';return}
+      try{await api('/repos/'+r.full_name,'DELETE');d.remove()}catch(e){b.textContent='معرفتش أمسح، جرّب تاني'}
+    };
+    d.append(b);
+  }));
   let f=[];try{f=JSON.parse(localStorage.getItem('files'))||[]}catch(e){}
   $('pj-files').textContent=f.length?'':'لسه مفيش ملفات. الملفات بتتحفظ في التنزيلات.';
   f.forEach(x=>card('pj-files',x.name+' — '+new Date(x.t).toLocaleDateString('ar-EG')));
